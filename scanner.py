@@ -1,3 +1,4 @@
+import io
 import requests
 import pandas as pd
 import numpy as np
@@ -6,42 +7,90 @@ from datetime import datetime, timezone, timedelta
 
 FIREBASE_URL = "https://mj-stock-15f1b-default-rtdb.asia-southeast1.firebasedatabase.app/mj_eod_scanners.json"
 
-# पूरी NSE F&O स्टॉक्स लिस्ट (सीधे कोड में — कभी ब्लॉक नहीं होगी)
-FNO_SYMBOLS = [
+# बैकअप लेटेस्ट NSE F&O लिस्ट (अगर NSE API ब्लॉक हो तो काम आएगी)
+FALLBACK_FNO_SYMBOLS = [
     "360ONE", "ABB", "ABCAPITAL", "ABFRL", "ACC", "ADANIENSOL", "ADANIENT", "ADANIGREEN",
     "ADANIPORTS", "ALKEM", "AMBER", "AMBUJACEM", "ANGELONE", "APLAPOLLO", "APOLLOHOSP",
     "APOLLOTYRE", "ASHOKLEY", "ASIANPAINT", "ASTRAL", "ATGL", "AUBANK", "AUROPHARMA",
     "AXISBANK", "BAJAJ-AUTO", "BAJAJFINSV", "BAJFINANCE", "BALKRISIND", "BANDHANBNK",
     "BANKBARODA", "BANKINDIA", "BDL", "BEL", "BHARATFORG", "BHARTIARTL", "BHEL",
-    "BIOCON", "BLUESTARCO", "BOSCHLTD", "BPCL", "BRITANNIA", "BSE", "BSOFT",
-    "CAMS", "CANBK", "CANFINHOME", "CDSL", "CESC", "CGPOWER", "CHAMBLFERT",
-    "CHOLAFIN", "CIPLA", "COALINDIA", "COFORGE", "COLPAL", "CONCOR", "CROMPTON",
-    "CUMMINSIND", "CYIENT", "DABUR", "DALBHARAT", "DEEPAKNTR", "DELHIVERY", "DIVISLAB",
-    "DIXON", "DLF", "DMART", "DRREDDY", "EICHERMOT", "ESCORTS", "ETERNAL",
-    "EXIDEIND", "FEDERALBNK", "FORTIS", "GAIL", "GLENMARK", "GMRAIRPORT", "GODREJCP",
-    "GODREJPROP", "GRANULES", "GRASIM", "HAL", "HAVELLS", "HCLTECH", "HDFCAMC",
-    "HDFCBANK", "HDFCLIFE", "HEROMOTOCO", "HFCL", "HINDALCO", "HINDCOPPER", "HINDPETRO",
-    "HINDUNILVR", "HUDCO", "ICICIBANK", "ICICIGI", "ICICIPRULI", "IDEA", "IDFCFIRSTB",
-    "IEX", "IGL", "IIFL", "INDHOTEL", "INDIACEM", "INDIAMART", "INDIANB",
-    "INDIGO", "INDUSINDBK", "INDUSTOWER", "INFY", "INOXWIND", "IOC", "IPCALAB",
-    "IRCTC", "IREDA", "IRFC", "ITC", "JINDALSTEL", "JIOFIN", "JKCEMENT",
-    "JSL", "JSWENERGY", "JSWSTEEL", "JUBLFOOD", "KALYANKJIL", "KAYNES", "KEI",
-    "KFINTECH", "KOTAKBANK", "KPITTECH", "LAURUSLABS", "LICHSGFIN", "LICI", "LODHA",
-    "LT", "LTF", "LTIM", "LTTS", "LUPIN", "M&M", "M&MFIN",
-    "MANAPPURAM", "MANKIND", "MARICO", "MARUTI", "MAXHEALTH", "MAZDOCK", "MCX",
-    "METROPOLIS", "MFSL", "MGL", "MOTHERSON", "MPHASIS", "MRF", "MUTHOOTFIN",
-    "NATIONALUM", "NAUKRI", "NBCC", "NCC", "NESTLEIND", "NHPC", "NMDC",
-    "NTPC", "NYKAA", "OBEROIRLTY", "OFSS", "OIL", "ONGC", "PAGEIND",
-    "PATANJALI", "PAYTM", "PERSISTENT", "PETRONET", "PFC", "PGEL", "PHOENIXLTD",
-    "PIDILITIND", "PIIND", "PNB", "PNBHOUSING", "POLICYBZR", "POLYCAB", "POONAWALLA",
-    "POWERGRID", "POWERINDIA", "PRESTIGE", "RBLBANK", "RECLTD", "RELIANCE", "RVNL",
-    "SAIL", "SBICARD", "SBILIFE", "SBIN", "SHREECEM", "SHRIRAMFIN", "SIEMENS",
-    "SJVN", "SOLARINDS", "SONACOMS", "SRF", "SUNPHARMA", "SUPREMEIND", "SYNGENE",
-    "TATACHEM", "TATACOMM", "TATACONSUM", "TATAELXSI", "TATAMOTORS", "TATAPOWER", "TATASTEEL",
-    "TATATECH", "TCS", "TECHM", "TIINDIA", "TITAGARH", "TITAN", "TORNTPHARM",
-    "TORNTPOWER", "TRENT", "TVSMOTOR", "ULTRACEMCO", "UNIONBANK", "UNITDSPR", "UNOMINDA",
-    "UPL", "VBL", "VEDL", "VOLTAS", "WAAREEENER", "WIPRO", "YESBANK", "ZYDUSLIFE"
+    "BIOCON", "BLUESTARCO", "BOSCHLTD", "BPCL", "BRITANNIA", "BSE", "CAMS",
+    "CANBK", "CANFINHOME", "CDSL", "CESC", "CGPOWER", "CHAMBLFERT", "CHOLAFIN",
+    "CIPLA", "COALINDIA", "COFORGE", "COLPAL", "CONCOR", "CROMPTON", "CUMMINSIND",
+    "CYIENT", "DABUR", "DALBHARAT", "DEEPAKNTR", "DELHIVERY", "DIVISLAB", "DIXON",
+    "DLF", "DMART", "DRREDDY", "EICHERMOT", "ESCORTS", "ETERNAL", "EXIDEIND",
+    "FEDERALBNK", "FORTIS", "GAIL", "GLENMARK", "GMRAIRPORT", "GODREJCP", "GODREJPROP",
+    "GRANULES", "GRASIM", "HAL", "HAVELLS", "HCLTECH", "HDFCAMC", "HDFCBANK",
+    "HDFCLIFE", "HEROMOTOCO", "HINDALCO", "HINDCOPPER", "HINDPETRO", "HINDUNILVR", "HUDCO",
+    "ICICIBANK", "ICICIGI", "ICICIPRULI", "IDEA", "IDFCFIRSTB", "IEX", "IGL",
+    "INDHOTEL", "INDIAMART", "INDIANB", "INDIGO", "INDUSINDBK", "INDUSTOWER", "INFY",
+    "INOXWIND", "IOC", "IPCALAB", "IRCTC", "IREDA", "IRFC", "ITC",
+    "JINDALSTEL", "JIOFIN", "JKCEMENT", "JSL", "JSWENERGY", "JSWSTEEL", "JUBLFOOD",
+    "KALYANKJIL", "KAYNES", "KEI", "KFINTECH", "KOTAKBANK", "KPITTECH", "LAURUSLABS",
+    "LICHSGFIN", "LICI", "LODHA", "LT", "LTF", "LTIM", "LTTS",
+    "LUPIN", "M&M", "M&MFIN", "MANAPPURAM", "MANKIND", "MARICO", "MARUTI",
+    "MAXHEALTH", "MAZDOCK", "MCX", "METROPOLIS", "MFSL", "MGL", "MOTHERSON",
+    "MPHASIS", "MRF", "MUTHOOTFIN", "NATIONALUM", "NAUKRI", "NBCC", "NCC",
+    "NESTLEIND", "NHPC", "NMDC", "NTPC", "NYKAA", "OBEROIRLTY", "OFSS",
+    "OIL", "ONGC", "PAGEIND", "PATANJALI", "PAYTM", "PERSISTENT", "PETRONET",
+    "PFC", "PGEL", "PHOENIXLTD", "PIDILITIND", "PIIND", "PNB", "PNBHOUSING",
+    "POLICYBZR", "POLYCAB", "POONAWALLA", "POWERGRID", "POWERINDIA", "PRESTIGE", "RBLBANK",
+    "RECLTD", "RELIANCE", "RVNL", "SAIL", "SBICARD", "SBILIFE", "SBIN",
+    "SHREECEM", "SHRIRAMFIN", "SIEMENS", "SJVN", "SOLARINDS", "SONACOMS", "SRF",
+    "SUNPHARMA", "SUPREMEIND", "SYNGENE", "TATACHEM", "TATACOMM", "TATACONSUM", "TATAELXSI",
+    "TATAMOTORS", "TATAPOWER", "TATASTEEL", "TATATECH", "TCS", "TECHM", "TIINDIA",
+    "TITAGARH", "TITAN", "TORNTPHARM", "TORNTPOWER", "TRENT", "TVSMOTOR", "ULTRACEMCO",
+    "UNIONBANK", "UNITDSPR", "UNOMINDA", "UPL", "VBL", "VEDL", "VOLTAS",
+    "WAAREEENER", "WIPRO", "YESBANK", "ZYDUSLIFE"
 ]
+
+def fetch_nse_symbols():
+    """NSE से लाइव लेटेस्ट F&O और सभी EQ (Cash + F&O) स्टॉक्स की लिस्ट लाता है"""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/csv, */*",
+        "Referer": "https://www.nseindia.com/"
+    }
+    session = requests.Session()
+    session.headers.update(headers)
+
+    fno_set = set()
+    all_eq_set = set()
+
+    # 1. लाइव NSE F&O लिस्ट निकालें
+    try:
+        session.get("https://www.nseindia.com", timeout=10)
+        res_fno = session.get("https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O", timeout=15)
+        if res_fno.status_code == 200:
+            data = res_fno.json().get("data", [])
+            for row in data:
+                sym = row.get("symbol", "").strip()
+                if sym and "NIFTY" not in sym:
+                    fno_set.add(sym)
+    except Exception as e:
+        print("NSE F&O live fetch warning:", e)
+
+    if len(fno_set) < 100:
+        print("Using fallback latest F&O list")
+        fno_set = set(FALLBACK_FNO_SYMBOLS)
+
+    # 2. सभी NSE Cash (EQ सीरीज) स्टॉक्स की लिस्ट निकालें
+    try:
+        res_eq = requests.get("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv", headers=headers, timeout=20)
+        if res_eq.status_code == 200:
+            eq_df = pd.read_csv(io.StringIO(res_eq.text))
+            eq_df.columns = [c.strip() for c in eq_df.columns]
+            eq_df = eq_df[eq_df["SERIES"].astype(str).str.strip() == "EQ"]
+            for sym in eq_df["SYMBOL"].dropna():
+                s = str(sym).strip()
+                if s:
+                    all_eq_set.add(s)
+    except Exception as e:
+        print("NSE EQ CSV fetch warning:", e)
+
+    all_eq_set.update(fno_set)
+    print(f"Loaded F&O count: {len(fno_set)} | Total NSE (Cash + F&O) count: {len(all_eq_set)}")
+    return sorted(list(fno_set)), sorted(list(all_eq_set))
 
 def calc_rsi(series, period=14):
     delta = series.diff()
@@ -62,14 +111,28 @@ def main():
     now_ist = datetime.now(ist)
     print(f"Running MJ EOD Scanner at {now_ist.strftime('%d-%b-%Y %I:%M %p IST')}")
 
-    symbols = sorted(list(set(FNO_SYMBOLS)))
-    tickers = [f"{s}.NS" for s in symbols]
+    fno_symbols, all_symbols = fetch_nse_symbols()
+    fno_set = set(fno_symbols)
 
-    # 1. डेली डेटा डाउनलोड (1 साल का ताकि 200 EMA सटीक निकले)
-    daily_raw = yf.download(tickers, period="1y", interval="1d", group_by="ticker", threads=True, progress=False)
+    all_tickers = [f"{s}.NS" for s in all_symbols]
+    fno_tickers = [f"{s}.NS" for s in fno_symbols]
 
-    # 2. इंट्राडे 1-Hour डेटा (आख़िरी 1:30 PM - 3:30 PM 2-Hour कैंडल के लिए)
-    intra_raw = yf.download(tickers, period="15d", interval="60m", group_by="ticker", threads=True, progress=False)
+    # 1. सभी NSE स्टॉक्स का डेली डेटा बैच में डाउनलोड (1 साल का)
+    daily_frames = {}
+    batch_size = 300
+    for i in range(0, len(all_tickers), batch_size):
+        batch = all_tickers[i:i + batch_size]
+        raw = yf.download(batch, period="1y", interval="1d", group_by="ticker", threads=True, progress=False)
+        for tkr in batch:
+            try:
+                sub = raw[tkr].dropna(subset=["Close", "High", "Low", "Volume"]).copy()
+                if len(sub) >= 25:
+                    daily_frames[tkr] = sub
+            except Exception:
+                continue
+
+    # 2. इंट्राडे 1-Hour डेटा सिर्फ़ लेटेस्ट F&O स्टॉक्स के लिए (6वें स्कैनर हेतु)
+    intra_raw = yf.download(fno_tickers, period="15d", interval="60m", group_by="ticker", threads=True, progress=False)
 
     results = {
         "updated_at": now_ist.strftime("%d-%b-%Y %I:%M %p IST"),
@@ -79,24 +142,70 @@ def main():
         "s3_next_day_squeeze": [],
         "s4_consolidation_7d": [],
         "s5_7days_range_bound": [],
-        "s6_two_hour_close": []
+        "s6_two_hour_close": [],
+        "s7_bb_breakout_buy": [],
+        "s8_bb_breakdown_sell": []
     }
 
     latest_candle_date = None
 
-    for sym in symbols:
+    for sym in all_symbols:
         tkr = f"{sym}.NS"
-        try:
-            df = daily_raw[tkr].dropna(subset=["Close", "High", "Low", "Volume"]).copy()
-        except Exception:
+        df = daily_frames.get(tkr)
+        if df is None or len(df) < 25:
             continue
 
-        if len(df) < 205:
-            continue
+        is_fno = sym in fno_set
 
         last_date_str = df.index[-1].strftime("%d-%b-%Y")
-        if latest_candle_date is None:
+        if is_fno and latest_candle_date is None:
             latest_candle_date = last_date_str
+
+        # Bollinger Bands (20, 2) - Chartink के बिल्कुल समान (Population Std ddof=0)
+        bb_mid = df["Close"].rolling(20).mean()
+        bb_std = df["Close"].rolling(20).std(ddof=0)
+        df["bb_upper"] = bb_mid + (2 * bb_std)
+        df["bb_lower"] = bb_mid - (2 * bb_std)
+        df["bbw_pct"] = ((df["bb_upper"] - df["bb_lower"]) / bb_mid) * 100
+
+        last = df.iloc[-1]
+        prev = df.iloc[-2]
+        pct = round(((last["Close"] - prev["Close"]) / prev["Close"]) * 100, 2)
+
+        item = {
+            "symbol": sym,
+            "seg": "F&O" if is_fno else "CASH",
+            "close": round(float(last["Close"]), 2),
+            "pct": pct,
+            "pdh": round(float(last["High"]), 2),
+            "pdl": round(float(last["Low"]), 2),
+            "vol": int(last["Volume"])
+        }
+
+        # --- नए स्कैनर 7 और 8: CASH + F&O दोनों स्टॉक्स पर ---
+        # 7. SWING BB BREAKOUT - BUY
+        if (
+            pd.notna(last["bbw_pct"]) and
+            last["bbw_pct"] < 15 and
+            last["Volume"] > 100000 and
+            last["Close"] > 50 and
+            last["Close"] > last["bb_upper"]
+        ):
+            results["s7_bb_breakout_buy"].append(item)
+
+        # 8. SWING BB BREAKDOWN - SELL
+        if (
+            pd.notna(last["bbw_pct"]) and
+            last["bbw_pct"] < 15 and
+            last["Volume"] > 100000 and
+            last["Close"] > 50 and
+            last["Close"] < last["bb_lower"]
+        ):
+            results["s8_bb_breakdown_sell"].append(item)
+
+        # --- पुराने स्कैनर 1 से 6: सिर्फ़ लेटेस्ट F&O स्टॉक्स पर ---
+        if not is_fno or len(df) < 205:
+            continue
 
         df["ema20"] = df["Close"].ewm(span=20, adjust=False).mean()
         df["ema50"] = df["Close"].ewm(span=50, adjust=False).mean()
@@ -106,25 +215,9 @@ def main():
         df["atr14_sma10"] = df["atr14"].rolling(10).mean()
         df["range"] = df["High"] - df["Low"]
         df["range_sma7"] = df["range"].rolling(7).mean()
-
-        bb_mid = df["Close"].rolling(20).mean()
-        bb_std = df["Close"].rolling(20).std()
-        df["bbw"] = ((bb_mid + 2 * bb_std) - (bb_mid - 2 * bb_std)) / bb_mid
-        df["bbw_sma10"] = df["bbw"].rolling(10).mean()
+        df["bbw_sma10"] = df["bbw_pct"].rolling(10).mean()
 
         last = df.iloc[-1]
-        prev = df.iloc[-2]
-        pct = round(((last["Close"] - prev["Close"]) / prev["Close"]) * 100, 2)
-
-        item = {
-            "symbol": sym,
-            "close": round(float(last["Close"]), 2),
-            "pct": pct,
-            "pdh": round(float(last["High"]), 2),
-            "pdl": round(float(last["Low"]), 2),
-            "vol": int(last["Volume"])
-        }
-
         max5_h = df["High"].tail(5).max()
         min5_l = df["Low"].tail(5).min()
         range5_pct = (max5_h - min5_l) / last["Close"]
@@ -141,7 +234,7 @@ def main():
         ):
             results["s1_200ema_squeeze_up"].append(item)
 
-        # 2. MJ 200EMA TIGHT BREAKDOWN (Bearish - 0.95 & 0.060)
+        # 2. MJ 200EMA TIGHT BREAKDOWN (Bearish)
         if (
             last["Close"] < last["ema200"] and
             last["Close"] >= last["ema200"] * 0.95 and
@@ -156,17 +249,17 @@ def main():
         # 3. MJ NEXT-DAY F&O SQUEEZE
         if (
             last["range"] < (last["range_sma7"] * 0.70) and
-            last["bbw"] < last["bbw_sma10"]
+            last["bbw_pct"] < last["bbw_sma10"]
         ):
             results["s3_next_day_squeeze"].append(item)
 
-        # 4. MJ CONSOLIDATION 7 DAY (<= 1.04 i.e. 4% Box)
+        # 4. MJ CONSOLIDATION 7 DAY (<= 4% Box)
         max7_h = df["High"].tail(7).max()
         min7_l = df["Low"].tail(7).min()
         if max7_h <= (min7_l * 1.04):
             results["s4_consolidation_7d"].append(item)
 
-        # 5. 7 DAYS RANGE BOUND (पिछले 7 दिनों के High/Low के अंदर क्लोज़ + Close > 50)
+        # 5. 7 DAYS RANGE BOUND
         if len(df) >= 9 and last["Close"] > 50:
             c0 = df["Close"].iloc[-1]
             c1 = df["Close"].iloc[-2]
@@ -177,7 +270,7 @@ def main():
             if in_bounds:
                 results["s5_7days_range_bound"].append(item)
 
-        # 6. 2 HOUR CLOSE (सिर्फ़ मार्केट बंद होने के आख़िरी 2 घंटे: 1:30 PM - 3:30 PM IST)
+        # 6. 2 HOUR CLOSE (1:30 PM - 3:30 PM IST)
         try:
             idf = intra_raw[tkr].dropna(subset=["High", "Low", "Close"]).copy()
             if len(idf) >= 35:
@@ -204,6 +297,10 @@ def main():
         except Exception:
             pass
 
+    # F&O स्टॉक्स को लिस्ट में सबसे ऊपर दिखाने के लिए सॉर्ट करें
+    results["s7_bb_breakout_buy"].sort(key=lambda x: (0 if x["seg"] == "F&O" else 1, -x["pct"]))
+    results["s8_bb_breakdown_sell"].sort(key=lambda x: (0 if x["seg"] == "F&O" else 1, x["pct"]))
+
     results["market_date"] = latest_candle_date or ""
     res = requests.put(FIREBASE_URL, json=results)
     print("Firebase status:", res.status_code, "| Date:", results["market_date"])
@@ -211,3 +308,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+        
