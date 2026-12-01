@@ -13,10 +13,13 @@
     .header { background: #1e293b; padding: 14px; border-radius: 12px; margin-bottom: 12px; border: 1px solid #334155; }
     .header h1 { margin: 0 0 6px 0; font-size: 20px; color: #38bdf8; }
     .meta { font-size: 12px; color: #94a3b8; line-height: 1.5; }
-    .tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 14px; }
+    .tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
     .tab-btn { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; padding: 10px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
     .tab-btn.active { background: #0284c7; color: #ffffff; border-color: #38bdf8; }
     .badge { float: right; background: rgba(0,0,0,0.3); padding: 2px 7px; border-radius: 999px; font-size: 11px; }
+    .filter-bar { display: flex; gap: 8px; margin-bottom: 12px; }
+    .filter-btn { flex: 1; background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 7px 6px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .filter-btn.active { background: #334155; color: #38bdf8; border-color: #38bdf8; }
     .card { display: block; text-decoration: none; color: inherit; background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 12px; margin-bottom: 10px; transition: border-color 0.15s; }
     .card:active { border-color: #38bdf8; background: #162032; }
     .row-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
@@ -38,6 +41,7 @@
   </div>
 
   <div class="tabs" id="tabBar"></div>
+  <div class="filter-bar" id="filterBar" style="display:none;"></div>
   <div id="stockList"></div>
 
   <script>
@@ -101,12 +105,13 @@
       { key: "s4_consolidation_7d", label: "4. 7D Consolidation (4%)" },
       { key: "s5_7days_range_bound", label: "5. 7D Range Bound" },
       { key: "s6_two_hour_close", label: "6. 2Hr Close (1:30-3:30)" },
-      { key: "s7_bb_breakout_buy", label: "7. Swing BB Buy (All)" },
-      { key: "s8_bb_breakdown_sell", label: "8. Swing BB Sell (All)" }
+      { key: "s7_bb_breakout_buy", label: "7. Swing BB Buy (All)", hasFilter: true },
+      { key: "s8_bb_breakdown_sell", label: "8. Swing BB Sell (All)", hasFilter: true }
     ];
 
     let appData = {};
     let activeKey = SCANNERS[0].key;
+    let segFilter = "ALL";
 
     function renderTabs() {
       const bar = document.getElementById("tabBar");
@@ -119,15 +124,45 @@
 
     function selectTab(key) {
       activeKey = key;
+      segFilter = "ALL";
       renderTabs();
+      renderFilters();
       renderStocks();
+    }
+
+    function setSegFilter(val) {
+      segFilter = val;
+      renderFilters();
+      renderStocks();
+    }
+
+    function renderFilters() {
+      const fBar = document.getElementById("filterBar");
+      const currentScanner = SCANNERS.find(s => s.key === activeKey);
+      if (!currentScanner || !currentScanner.hasFilter) {
+        fBar.style.display = "none";
+        return;
+      }
+      const items = appData[activeKey] || [];
+      const fnoCnt = items.filter(x => x.seg === "F&O").length;
+      const cashCnt = items.filter(x => x.seg === "CASH").length;
+      fBar.style.display = "flex";
+      fBar.innerHTML = `
+        <button class="filter-btn ${segFilter === 'ALL' ? 'active' : ''}" onclick="setSegFilter('ALL')">सभी (${items.length})</button>
+        <button class="filter-btn ${segFilter === 'F&O' ? 'active' : ''}" onclick="setSegFilter('F&O')">F&amp;O (${fnoCnt})</button>
+        <button class="filter-btn ${segFilter === 'CASH' ? 'active' : ''}" onclick="setSegFilter('CASH')">CASH (${cashCnt})</button>
+      `;
     }
 
     function renderStocks() {
       const list = document.getElementById("stockList");
-      const items = appData[activeKey] || [];
+      let items = appData[activeKey] || [];
+      const currentScanner = SCANNERS.find(s => s.key === activeKey);
+      if (currentScanner && currentScanner.hasFilter && segFilter !== "ALL") {
+        items = items.filter(st => st.seg === segFilter);
+      }
       if (!items.length) {
-        list.innerHTML = `<div class="empty">इस स्कैनर में आज कोई स्टॉक नहीं आया है।</div>`;
+        list.innerHTML = `<div class="empty">इस फ़िल्टर में आज कोई स्टॉक नहीं आया है।</div>`;
         return;
       }
       list.innerHTML = items.map(st => {
@@ -160,6 +195,7 @@
         document.getElementById("metaInfo").innerHTML =
           `मार्केट डेटा तारीख़: <b>${appData.market_date || "-"}</b><br>आख़िरी अपडेट: ${appData.updated_at || "-"}`;
         renderTabs();
+        renderFilters();
         renderStocks();
       })
       .catch(() => {
