@@ -1,3 +1,4 @@
+import io
 import requests
 import pandas as pd
 import numpy as np
@@ -43,11 +44,10 @@ FALLBACK_FNO_SYMBOLS = [
 ]
 
 def fetch_all_nse_symbols():
-    """TradingView Scanner API से बिना ब्लॉक हुए सभी 2200+ NSE Cash + F&O स्टॉक्स लाता है"""
     fno_set = set()
     all_eq_set = set()
 
-    # 1. NSE से लेटेस्ट F&O लिस्ट लाने की कोशिश
+    # 1. NSE F&O लिस्ट
     try:
         s = requests.Session()
         s.headers.update({
@@ -68,36 +68,55 @@ def fetch_all_nse_symbols():
     if len(fno_set) < 100:
         fno_set = set(FALLBACK_FNO_SYMBOLS)
 
-    # 2. TradingView India API से सभी सक्रिय NSE स्टॉक्स (Close > 40 & Volume > 50,000) निकालें
-    # यह कभी ब्लॉक नहीं होता और हर नया/पुराना NSE Cash स्टॉक इसमें शामिल रहता है
+    # 2. सभी NSE Cash (EQ) स्टॉक्स - मल्टीपल सोर्स से ताकि कभी ब्लॉक न हो
+    csv_urls = [
+        "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
+        "https://raw.githubusercontent.com/maanavshah/stock-market-india/master/nse_stocks.csv",
+        "https://raw.githubusercontent.com/datasets/nse-india/main/data/equity.csv"
+    ]
+    for url in csv_urls:
+        if len(all_eq_set) > 1500:
+            break
+        try:
+            res = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+            if res.status_code == 200 and "SYMBOL" in res.text.upper():
+                df_csv = pd.read_csv(io.StringIO(res.text))
+                df_csv.columns = [c.strip().upper() for c in df_csv.columns]
+                if "SERIES" in df_csv.columns:
+                    df_csv = df_csv[df_csv["SERIES"].astype(str).str.strip() == "EQ"]
+                sym_col = "SYMBOL" if "SYMBOL" in df_csv.columns else df_csv.columns[0]
+                for sym in df_csv[sym_col].dropna():
+                    s_clean = str(sym).strip()
+                    if s_clean and len(s_clean) <= 20:
+                        all_eq_set.add(s_clean)
+        except Exception:
+            continue
+
+    # 3. TradingView Scanner API (बिना volume filter के सभी NSE stocks)
     try:
         tv_url = "https://scanner.tradingview.com/india/scan"
         payload = {
             "filter": [
                 {"left": "exchange", "operation": "equal", "right": "NSE"},
-                {"left": "type", "operation": "in_range", "right": ["stock", "dr"]},
-                {"left": "close", "operation": "greater", "right": 40},
-                {"left": "volume", "operation": "greater", "right": 50000}
+                {"left": "close", "operation": "greater", "right": 45}
             ],
-            "options": {"lang": "en"},
-            "symbols": {"query": {"types": []}, "tickers": []},
             "columns": ["name"],
-            "sort": {"sortBy": "volume", "sortOrder": "desc"},
             "range": [0, 3000]
         }
-        res_tv = requests.post(tv_url, json=payload, timeout=20)
+        res_tv = requests.post(tv_url, json=payload, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
         if res_tv.status_code == 200:
             for item in res_tv.json().get("data", []):
-                full_sym = item.get("s", "")  # जैसे "NSE:CGCL"
+                full_sym = item.get("s", "")
                 if full_sym.startswith("NSE:"):
                     sym = full_sym.replace("NSE:", "").replace("_", "&").strip()
-                    if sym and not sym.endswith("-BE") and not sym.endswith("-BZ"):
+                    if sym and not any(sym.endswith(x) for x in ["-BE", "-BZ", "-SM", "-ST", "-IT"]):
                         all_eq_set.add(sym)
     except Exception as e:
-        print("TradingView symbol fetch warning:", e)
+        print("TV fetch warning:", e)
 
     all_eq_set.update(fno_set)
-    print(f"F&O Count: {len(fno_set)} | Total Active NSE (Cash + F&O) Count: {len(all_eq_set)}")
+    print(f"F&O Count: {len(fno_set)} | Total NSE Symbols Loaded: {len(all_eq_set)}")
+    print("Check CGCL/SATIN/CEIGALL in list:", {s: (s in all_eq_set) for s in ["CGCL", "SATIN", "CEIGALL", "AFCONS"]})
     return sorted(list(fno_set)), sorted(list(all_eq_set))
 
 def calc_rsi(series, period=14):
@@ -125,12 +144,12 @@ def main():
     all_tickers = [f"{s}.NS" for s in all_symbols]
     fno_tickers = [f"{s}.NS" for s in fno_symbols]
 
-    # 1. सभी सक्रिय NSE स्टॉक्स का डेली डेटा बैच में डाउनलोड
+    # auto_adjust=False: Chartink की तरह Raw Unadjusted NSE Prices का उपयोग करें
     daily_frames = {}
     batch_size = 250
     for i in range(0, len(all_tickers), batch_size):
         batch = all_tickers[i:i + batch_size]
-        raw = yf.download(batch, period="1y", interval="1d", group_by="ticker", threads=True, progress=False)
+        raw = yf.download(batch, period="1y", interval="1d", group_by="ticker", auto_adjust=False, threads=True, progress=False)
         for tkr in batch:
             try:
                 sub = raw[tkr].dropna(subset=["Close", "High", "Low", "Volume"]).copy()
@@ -139,8 +158,7 @@ def main():
             except Exception:
                 continue
 
-    # 2. इंट्राडे 1-Hour डेटा सिर्फ़ लेटेस्ट F&O स्टॉक्स के लिए
-    intra_raw = yf.download(fno_tickers, period="15d", interval="60m", group_by="ticker", threads=True, progress=False)
+    intra_raw = yf.download(fno_tickers, period="15d", interval="60m", group_by="ticker", auto_adjust=False, threads=True, progress=False)
 
     results = {
         "updated_at": now_ist.strftime("%d-%b-%Y %I:%M %p IST"),
@@ -169,7 +187,7 @@ def main():
         if is_fno and latest_candle_date is None:
             latest_candle_date = last_date_str
 
-        # Bollinger Bands (20, 2) - Chartink के बिल्कुल समान (ddof=0)
+        # Bollinger Bands (20, 2) - Chartink Exact Formula
         bb_mid = df["Close"].rolling(20).mean()
         bb_std = df["Close"].rolling(20).std(ddof=0)
         df["bb_upper"] = bb_mid + (2 * bb_std)
@@ -190,11 +208,10 @@ def main():
             "vol": int(last["Volume"])
         }
 
-        # --- नए स्कैनर 7 और 8: CASH + F&O दोनों स्टॉक्स पर ---
         # 7. SWING BB BREAKOUT - BUY
         if (
             pd.notna(last["bbw_pct"]) and
-            last["bbw_pct"] < 15.05 and
+            last["bbw_pct"] < 15.0 and
             last["Volume"] > 100000 and
             last["Close"] > 50 and
             last["Close"] > last["bb_upper"]
@@ -204,14 +221,14 @@ def main():
         # 8. SWING BB BREAKDOWN - SELL
         if (
             pd.notna(last["bbw_pct"]) and
-            last["bbw_pct"] < 15.05 and
+            last["bbw_pct"] < 15.0 and
             last["Volume"] > 100000 and
             last["Close"] > 50 and
             last["Close"] < last["bb_lower"]
         ):
             results["s8_bb_breakdown_sell"].append(item)
 
-        # --- पुराने स्कैनर 1 से 6: सिर्फ़ लेटेस्ट F&O स्टॉक्स पर ---
+        # पुराने स्कैनर 1 से 6: सिर्फ़ लेटेस्ट F&O स्टॉक्स पर
         if not is_fno or len(df) < 205:
             continue
 
@@ -230,7 +247,6 @@ def main():
         min5_l = df["Low"].tail(5).min()
         range5_pct = (max5_h - min5_l) / last["Close"]
 
-        # 1. MJ 200EMA TIGHT SQUEEZE BREAKOUT (Bullish)
         if (
             last["Close"] > last["ema200"] and
             last["Close"] <= last["ema200"] * 1.03 and
@@ -242,7 +258,6 @@ def main():
         ):
             results["s1_200ema_squeeze_up"].append(item)
 
-        # 2. MJ 200EMA TIGHT BREAKDOWN (Bearish)
         if (
             last["Close"] < last["ema200"] and
             last["Close"] >= last["ema200"] * 0.95 and
@@ -254,20 +269,17 @@ def main():
         ):
             results["s2_200ema_breakdown"].append(item)
 
-        # 3. MJ NEXT-DAY F&O SQUEEZE
         if (
             last["range"] < (last["range_sma7"] * 0.70) and
             last["bbw_pct"] < last["bbw_sma10"]
         ):
             results["s3_next_day_squeeze"].append(item)
 
-        # 4. MJ CONSOLIDATION 7 DAY (<= 4% Box)
         max7_h = df["High"].tail(7).max()
         min7_l = df["Low"].tail(7).min()
         if max7_h <= (min7_l * 1.04):
             results["s4_consolidation_7d"].append(item)
 
-        # 5. 7 DAYS RANGE BOUND
         if len(df) >= 9 and last["Close"] > 50:
             c0 = df["Close"].iloc[-1]
             c1 = df["Close"].iloc[-2]
@@ -278,7 +290,6 @@ def main():
             if in_bounds:
                 results["s5_7days_range_bound"].append(item)
 
-        # 6. 2 HOUR CLOSE (1:30 PM - 3:30 PM IST)
         try:
             idf = intra_raw[tkr].dropna(subset=["High", "Low", "Close"]).copy()
             if len(idf) >= 35:
@@ -315,4 +326,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-            
+    
