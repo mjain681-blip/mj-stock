@@ -21,6 +21,8 @@
     .card:active { border-color: #38bdf8; background: #162032; }
     .row-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
     .sym { font-size: 16px; font-weight: 700; color: #f8fafc; }
+    .seg-fno { font-size: 10px; color: #fbbf24; background: rgba(251, 191, 36, 0.15); border: 1px solid rgba(251, 191, 36, 0.4); padding: 1px 5px; border-radius: 4px; margin-left: 6px; font-weight: 700; }
+    .seg-cash { font-size: 10px; color: #94a3b8; background: rgba(148, 163, 184, 0.15); border: 1px solid rgba(148, 163, 184, 0.3); padding: 1px 5px; border-radius: 4px; margin-left: 6px; font-weight: 600; }
     .chart-tag { font-size: 11px; color: #38bdf8; background: rgba(56, 189, 248, 0.12); padding: 2px 6px; border-radius: 5px; margin-left: 6px; font-weight: 600; }
     .price { font-size: 15px; font-weight: 700; }
     .up { color: #4ade80; }
@@ -98,7 +100,9 @@
       { key: "s3_next_day_squeeze", label: "3. Next-Day Squeeze" },
       { key: "s4_consolidation_7d", label: "4. 7D Consolidation (4%)" },
       { key: "s5_7days_range_bound", label: "5. 7D Range Bound" },
-      { key: "s6_two_hour_close", label: "6. 2Hr Close (1:30-3:30)" }
+      { key: "s6_two_hour_close", label: "6. 2Hr Close (1:30-3:30)" },
+      { key: "s7_bb_breakout_buy", label: "7. Swing BB Buy (All)" },
+      { key: "s8_bb_breakdown_sell", label: "8. Swing BB Sell (All)" }
     ];
 
     let appData = {};
@@ -129,12 +133,15 @@
       list.innerHTML = items.map(st => {
         const pctCls = st.pct >= 0 ? "up" : "down";
         const sign = st.pct >= 0 ? "+" : "";
+        const segBadge = st.seg === "CASH"
+          ? `<span class="seg-cash">CASH</span>`
+          : `<span class="seg-fno">F&amp;O</span>`;
         const tvSym = encodeURIComponent("NSE:" + st.symbol.replace(/&/g, "_"));
         const tvUrl = `https://www.tradingview.com/chart/?symbol=${tvSym}`;
         return `
           <a class="card" href="${tvUrl}" target="_blank" rel="noopener noreferrer">
             <div class="row-top">
-              <div><span class="sym">${st.symbol}</span><span class="chart-tag">Chart ↗</span></div>
+              <div><span class="sym">${st.symbol}</span>${segBadge}<span class="chart-tag">Chart ↗</span></div>
               <span class="price ${pctCls}">₹${st.close} (${sign}${st.pct}%)</span>
             </div>
             <div class="levels">
