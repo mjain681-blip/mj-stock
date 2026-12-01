@@ -1,4 +1,3 @@
-import io
 import requests
 import pandas as pd
 import numpy as np
@@ -7,7 +6,6 @@ from datetime import datetime, timezone, timedelta
 
 FIREBASE_URL = "https://mj-stock-15f1b-default-rtdb.asia-southeast1.firebasedatabase.app/mj_eod_scanners.json"
 
-# बैकअप लेटेस्ट NSE F&O लिस्ट (अगर NSE API ब्लॉक हो तो काम आएगी)
 FALLBACK_FNO_SYMBOLS = [
     "360ONE", "ABB", "ABCAPITAL", "ABFRL", "ACC", "ADANIENSOL", "ADANIENT", "ADANIGREEN",
     "ADANIPORTS", "ALKEM", "AMBER", "AMBUJACEM", "ANGELONE", "APLAPOLLO", "APOLLOHOSP",
@@ -44,52 +42,62 @@ FALLBACK_FNO_SYMBOLS = [
     "WAAREEENER", "WIPRO", "YESBANK", "ZYDUSLIFE"
 ]
 
-def fetch_nse_symbols():
-    """NSE से लाइव लेटेस्ट F&O और सभी EQ (Cash + F&O) स्टॉक्स की लिस्ट लाता है"""
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept": "application/json, text/csv, */*",
-        "Referer": "https://www.nseindia.com/"
-    }
-    session = requests.Session()
-    session.headers.update(headers)
-
+def fetch_all_nse_symbols():
+    """TradingView Scanner API से बिना ब्लॉक हुए सभी 2200+ NSE Cash + F&O स्टॉक्स लाता है"""
     fno_set = set()
     all_eq_set = set()
 
-    # 1. लाइव NSE F&O लिस्ट निकालें
+    # 1. NSE से लेटेस्ट F&O लिस्ट लाने की कोशिश
     try:
-        session.get("https://www.nseindia.com", timeout=10)
-        res_fno = session.get("https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O", timeout=15)
-        if res_fno.status_code == 200:
-            data = res_fno.json().get("data", [])
-            for row in data:
+        s = requests.Session()
+        s.headers.update({
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json",
+            "Referer": "https://www.nseindia.com/"
+        })
+        s.get("https://www.nseindia.com", timeout=8)
+        r = s.get("https://www.nseindia.com/api/equity-stockIndices?index=SECURITIES%20IN%20F%26O", timeout=10)
+        if r.status_code == 200:
+            for row in r.json().get("data", []):
                 sym = row.get("symbol", "").strip()
                 if sym and "NIFTY" not in sym:
                     fno_set.add(sym)
-    except Exception as e:
-        print("NSE F&O live fetch warning:", e)
+    except Exception:
+        pass
 
     if len(fno_set) < 100:
-        print("Using fallback latest F&O list")
         fno_set = set(FALLBACK_FNO_SYMBOLS)
 
-    # 2. सभी NSE Cash (EQ सीरीज) स्टॉक्स की लिस्ट निकालें
+    # 2. TradingView India API से सभी सक्रिय NSE स्टॉक्स (Close > 40 & Volume > 50,000) निकालें
+    # यह कभी ब्लॉक नहीं होता और हर नया/पुराना NSE Cash स्टॉक इसमें शामिल रहता है
     try:
-        res_eq = requests.get("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv", headers=headers, timeout=20)
-        if res_eq.status_code == 200:
-            eq_df = pd.read_csv(io.StringIO(res_eq.text))
-            eq_df.columns = [c.strip() for c in eq_df.columns]
-            eq_df = eq_df[eq_df["SERIES"].astype(str).str.strip() == "EQ"]
-            for sym in eq_df["SYMBOL"].dropna():
-                s = str(sym).strip()
-                if s:
-                    all_eq_set.add(s)
+        tv_url = "https://scanner.tradingview.com/india/scan"
+        payload = {
+            "filter": [
+                {"left": "exchange", "operation": "equal", "right": "NSE"},
+                {"left": "type", "operation": "in_range", "right": ["stock", "dr"]},
+                {"left": "close", "operation": "greater", "right": 40},
+                {"left": "volume", "operation": "greater", "right": 50000}
+            ],
+            "options": {"lang": "en"},
+            "symbols": {"query": {"types": []}, "tickers": []},
+            "columns": ["name"],
+            "sort": {"sortBy": "volume", "sortOrder": "desc"},
+            "range": [0, 3000]
+        }
+        res_tv = requests.post(tv_url, json=payload, timeout=20)
+        if res_tv.status_code == 200:
+            for item in res_tv.json().get("data", []):
+                full_sym = item.get("s", "")  # जैसे "NSE:CGCL"
+                if full_sym.startswith("NSE:"):
+                    sym = full_sym.replace("NSE:", "").replace("_", "&").strip()
+                    if sym and not sym.endswith("-BE") and not sym.endswith("-BZ"):
+                        all_eq_set.add(sym)
     except Exception as e:
-        print("NSE EQ CSV fetch warning:", e)
+        print("TradingView symbol fetch warning:", e)
 
     all_eq_set.update(fno_set)
-    print(f"Loaded F&O count: {len(fno_set)} | Total NSE (Cash + F&O) count: {len(all_eq_set)}")
+    print(f"F&O Count: {len(fno_set)} | Total Active NSE (Cash + F&O) Count: {len(all_eq_set)}")
     return sorted(list(fno_set)), sorted(list(all_eq_set))
 
 def calc_rsi(series, period=14):
@@ -111,27 +119,27 @@ def main():
     now_ist = datetime.now(ist)
     print(f"Running MJ EOD Scanner at {now_ist.strftime('%d-%b-%Y %I:%M %p IST')}")
 
-    fno_symbols, all_symbols = fetch_nse_symbols()
+    fno_symbols, all_symbols = fetch_all_nse_symbols()
     fno_set = set(fno_symbols)
 
     all_tickers = [f"{s}.NS" for s in all_symbols]
     fno_tickers = [f"{s}.NS" for s in fno_symbols]
 
-    # 1. सभी NSE स्टॉक्स का डेली डेटा बैच में डाउनलोड (1 साल का)
+    # 1. सभी सक्रिय NSE स्टॉक्स का डेली डेटा बैच में डाउनलोड
     daily_frames = {}
-    batch_size = 300
+    batch_size = 250
     for i in range(0, len(all_tickers), batch_size):
         batch = all_tickers[i:i + batch_size]
         raw = yf.download(batch, period="1y", interval="1d", group_by="ticker", threads=True, progress=False)
         for tkr in batch:
             try:
                 sub = raw[tkr].dropna(subset=["Close", "High", "Low", "Volume"]).copy()
-                if len(sub) >= 25:
+                if len(sub) >= 22:
                     daily_frames[tkr] = sub
             except Exception:
                 continue
 
-    # 2. इंट्राडे 1-Hour डेटा सिर्फ़ लेटेस्ट F&O स्टॉक्स के लिए (6वें स्कैनर हेतु)
+    # 2. इंट्राडे 1-Hour डेटा सिर्फ़ लेटेस्ट F&O स्टॉक्स के लिए
     intra_raw = yf.download(fno_tickers, period="15d", interval="60m", group_by="ticker", threads=True, progress=False)
 
     results = {
@@ -152,7 +160,7 @@ def main():
     for sym in all_symbols:
         tkr = f"{sym}.NS"
         df = daily_frames.get(tkr)
-        if df is None or len(df) < 25:
+        if df is None or len(df) < 22:
             continue
 
         is_fno = sym in fno_set
@@ -161,7 +169,7 @@ def main():
         if is_fno and latest_candle_date is None:
             latest_candle_date = last_date_str
 
-        # Bollinger Bands (20, 2) - Chartink के बिल्कुल समान (Population Std ddof=0)
+        # Bollinger Bands (20, 2) - Chartink के बिल्कुल समान (ddof=0)
         bb_mid = df["Close"].rolling(20).mean()
         bb_std = df["Close"].rolling(20).std(ddof=0)
         df["bb_upper"] = bb_mid + (2 * bb_std)
@@ -186,7 +194,7 @@ def main():
         # 7. SWING BB BREAKOUT - BUY
         if (
             pd.notna(last["bbw_pct"]) and
-            last["bbw_pct"] < 15 and
+            last["bbw_pct"] < 15.05 and
             last["Volume"] > 100000 and
             last["Close"] > 50 and
             last["Close"] > last["bb_upper"]
@@ -196,7 +204,7 @@ def main():
         # 8. SWING BB BREAKDOWN - SELL
         if (
             pd.notna(last["bbw_pct"]) and
-            last["bbw_pct"] < 15 and
+            last["bbw_pct"] < 15.05 and
             last["Volume"] > 100000 and
             last["Close"] > 50 and
             last["Close"] < last["bb_lower"]
@@ -297,7 +305,6 @@ def main():
         except Exception:
             pass
 
-    # F&O स्टॉक्स को लिस्ट में सबसे ऊपर दिखाने के लिए सॉर्ट करें
     results["s7_bb_breakout_buy"].sort(key=lambda x: (0 if x["seg"] == "F&O" else 1, -x["pct"]))
     results["s8_bb_breakdown_sell"].sort(key=lambda x: (0 if x["seg"] == "F&O" else 1, x["pct"]))
 
@@ -308,4 +315,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-        
+            
